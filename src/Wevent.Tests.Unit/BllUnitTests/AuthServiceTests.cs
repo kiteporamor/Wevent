@@ -1,0 +1,172 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Wevent.DataAccess.Context;
+using Wevent.DataAccess.Repositories;
+using Wevent.Domain.Enums;
+using Wevent.Domain.Models;
+using Wevent.UnitTests.DalUnitTests.Fabrics;
+using Microsoft.EntityFrameworkCore;
+using Allure.Xunit;
+using Allure.Xunit.Attributes;
+using Allure.Net.Commons;
+using Allure.XUnit.Attributes.Steps;
+
+namespace Wevent.Tests.Services;
+
+public class AuthServiceTests : IClassFixture<AuthServiceTestFixture>
+{
+    private readonly AuthServiceTestFixture _fixture;
+
+    public AuthServiceTests(AuthServiceTestFixture fixture)
+    {
+        _fixture = fixture;
+        _fixture.ResetMocks();
+    }
+
+    [Fact]
+    [AllureStep]
+    [AllureSuite("AuthServiceSuccess")]
+    public async Task AuthenticateUser_ValidCredentials_ReturnsAuthResult()
+    {
+        var user = UserFactory.CreateUser();
+        var token = "fake-jwt-token";
+
+        _fixture.UserRepositoryMock.Setup(r => r.GetByLoginAsync(user.Login))
+            .ReturnsAsync(user);
+        _fixture.JwtServiceMock.Setup(s => s.GenerateToken(user))
+            .Returns(token);
+
+        var result = await _fixture.Service.AuthenticateUser(user.Login, user.Password);
+
+        Assert.NotNull(result);
+        Assert.Equal(user, result.User);
+        Assert.Equal(token, result.Token);
+    }
+
+    [Fact]
+    [AllureSuite("AuthServiceError")]
+    [AllureStep]
+    public async Task AuthenticateUser_UserNotFound_ThrowsUserNotFoundException()
+    {
+        var login = "missing";
+        _fixture.UserRepositoryMock.Setup(r => r.GetByLoginAsync(login))
+            .ReturnsAsync((User)null!);
+
+        await Assert.ThrowsAsync<UserNotFoundException>(() =>
+            _fixture.Service.AuthenticateUser(login, "anyPassword"));
+    }
+
+    [Fact]
+    [AllureSuite("AuthServiceError")]
+    [AllureStep]
+    public async Task AuthenticateUser_InvalidPassword_ThrowsInvalidPasswordException()
+    {
+        var user = UserFactory.CreateUser(password: "correct");
+        _fixture.UserRepositoryMock.Setup(r => r.GetByLoginAsync(user.Login))
+            .ReturnsAsync(user);
+
+        await Assert.ThrowsAsync<InvalidPasswordException>(() =>
+            _fixture.Service.AuthenticateUser(user.Login, "wrong"));
+    }
+
+    [Fact]
+    [AllureSuite("AuthServiceSuccess")]
+    [AllureStep]
+    public async Task RegisterUser_NewUser_ReturnsAuthResult()
+    {
+        var newUser = UserFactory.RegistratedUser();
+        var token = "generated-token";
+
+        _fixture.UserRepositoryMock.Setup(r => r.GetByLoginAsync(newUser.Login))
+            .ReturnsAsync((User)null!);
+        _fixture.JwtServiceMock.Setup(s => s.GenerateToken(It.IsAny<User>()))
+            .Returns(token);
+
+        var result = await _fixture.Service.RegisterUser(
+            newUser.Name, 
+            newUser.Email, 
+            newUser.Login, 
+            newUser.Password, 
+            newUser.Role);
+
+        Assert.NotNull(result);
+        Assert.NotNull(result.User);
+        Assert.Equal(token, result.Token);
+        Assert.Equal(newUser.Name, result.User.Name);
+        Assert.Equal(newUser.Email, result.User.Email);
+        Assert.Equal(newUser.Login, result.User.Login);
+        Assert.Equal(newUser.Role, result.User.Role);
+    }
+
+    [Fact]
+    [AllureSuite("AuthServiceError")]
+    [AllureStep]
+    public async Task RegisterUser_UserAlreadyExists_ThrowsUserAlreadyExistsException()
+    {
+        var existingUser = UserFactory.CreateUser(login: "login");
+        var newUserDetails = UserFactory.CreateUser(
+            name: "New", 
+            email: "new@email.com", 
+            login: "login",
+            password: "1234"
+        );
+
+        _fixture.UserRepositoryMock.Setup(r => r.GetByLoginAsync(existingUser.Login))
+            .ReturnsAsync(existingUser);
+
+        await Assert.ThrowsAsync<UserAlreadyExistsException>(() =>
+            _fixture.Service.RegisterUser(
+                newUserDetails.Name,
+                newUserDetails.Email,
+                newUserDetails.Login,
+                newUserDetails.Password,
+                newUserDetails.Role));
+    }
+
+    [Fact]
+    [AllureSuite("AuthServiceSuccess")]
+    [AllureStep]
+    public async Task RegisterUser_AdminRole_CreatesAdminUserSuccessfully()
+    {
+        var adminUser = UserFactory.AdminUser();
+        var token = "admin-token";
+
+        _fixture.UserRepositoryMock.Setup(r => r.GetByLoginAsync(adminUser.Login))
+            .ReturnsAsync((User)null!);
+        _fixture.JwtServiceMock.Setup(s => s.GenerateToken(It.IsAny<User>()))
+            .Returns(token);
+
+        var result = await _fixture.Service.RegisterUser(
+            adminUser.Name,
+            adminUser.Email,
+            adminUser.Login,
+            adminUser.Password,
+            adminUser.Role);
+
+        Assert.NotNull(result);
+        Assert.Equal(UserRoleEnum.User, result.User.Role);
+        Assert.Equal("admin", result.User.Login);
+    }
+    
+    [Fact]
+    [AllureSuite("AuthServiceSuccess")]
+    [AllureStep]
+    public async Task AuthenticateUser_AdminUser_ReturnsAuthResultWithAdminRole()
+    {
+        var adminUser = UserFactory.AdminUser();
+        var token = "admin-jwt-token";
+
+        _fixture.UserRepositoryMock.Setup(r => r.GetByLoginAsync(adminUser.Login))
+            .ReturnsAsync(adminUser);
+        _fixture.JwtServiceMock.Setup(s => s.GenerateToken(adminUser))
+            .Returns(token);
+
+        var result = await _fixture.Service.AuthenticateUser(adminUser.Login, adminUser.Password);
+
+        Assert.NotNull(result);
+        Assert.Equal(adminUser, result.User);
+        Assert.Equal(token, result.Token);
+        Assert.Equal(UserRoleEnum.User, result.User.Role);
+    }
+}
